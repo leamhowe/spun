@@ -59,4 +59,37 @@ Ref       N pixels  MeanRef MeanPred     MAE    Bias    RMSE  %pred<1    %frac %
 100            720    100.0      1.7    98.3   -98.3    99.1     98.2      0.8      1.0
 Mixed reference pixels (1-99 %): n = 11,660 | Pearson r = 0.076 | slope = 0.012 | intercept = -0.1
 
+SPUN binary 20 m (Tier 2a, clear-sky)
+========================================================================================
+Ref       N pixels  MeanRef MeanPred     MAE    Bias    RMSE  %pred<1    %frac %pred>=99
+----------------------------------------------------------------------------------------
+0          340,371      0.0      0.0     0.0    +0.0     1.1    100.0      0.0      0.0
+1-25           502      8.2      2.7     9.1    -5.5    12.8     92.4      7.4      0.2
+26-50          122     36.3     30.5    24.2    -5.7    27.8     38.5     59.0      2.5
+51-75           64     61.9     66.0    27.8    +4.1    32.5      9.4     51.6     39.1
+76-99           37     88.6     88.5    10.9    -0.1    14.2      0.0     35.1     64.9
+100             13    100.0    100.0     0.0    +0.0     0.0      0.0      0.0    100.0
+Mixed reference pixels (1-99 %): n = 725 | Pearson r = 0.819 | slope = 1.064 | intercept = -5.8
+
+SPUN binary 20 m (Tier 2b, all-sky)
+========================================================================================
+Ref       N pixels  MeanRef MeanPred     MAE    Bias    RMSE  %pred<1    %frac %pred>=99
+----------------------------------------------------------------------------------------
+0        2,322,620      0.0      0.0     0.0    +0.0     0.8    100.0      0.0      0.0
+1-25         6,325      8.7     12.2    14.3    +3.5    22.3     73.1     25.1      1.8
+26-50        2,306     36.8     43.6    29.0    +6.8    34.5     26.0     58.3     15.7
+51-75        1,504     62.2     71.5    27.5    +9.2    31.8      5.9     50.4     43.8
+76-99        1,525     89.0     88.7    14.9    -0.4    21.7      2.1     24.9     73.0
+100            720    100.0     96.7     3.3    -3.3    15.9      1.8      3.6     94.6
+Mixed reference pixels (1-99 %): n = 11,660 | Pearson r = 0.752 | slope = 0.993 | intercept = 4.6
+
+CONTINUOUS vs BINARISED SPUN at 20 m (binary: SCF > 50 % at 10 m, then 2 x 2 mean)
+Tier                 SPUN           1-25   26-50   51-75   76-99   MAE mix   %frac   N mixed       r   slope
+------------------------------------------------------------------------------------------------------------
+Tier 2a, clear-sky   continuous      8.7    23.0    26.7    10.9      12.8    30.1       725   0.830   1.055
+Tier 2a, clear-sky   binary          9.1    24.2    27.8    10.9      13.4    21.4       725   0.819   1.064
+Tier 2b, all-sky     continuous     13.8    28.0    26.4    14.1      18.3    46.9    11,660   0.762   0.986
+Tier 2b, all-sky     binary         14.3    29.0    27.5    14.9      19.0    34.9    11,660   0.752   0.993
+(columns 1-25 ... 76-99: MAE (%) per mixed reference bin; MAE mix: all mixed pixels; %frac: share of fractional predictions in the mixed bins)
+
 %frac = share of predictions that are fractional (1-99 %). A slope of 1 and r of 1 would mean fractional cover is tracked perfectly; a model doing only extent segmentation would show predictions concentrated at <1 % and >=99 % in the mixed bins.

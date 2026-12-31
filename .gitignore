@@ -12,3 +12,5 @@ __pycache__/
 example_notebooks/old_geojsons
 example_notebooks/dev_notebooks.ipynb_checkpoints/
 example_notebooks/dev_notebooks
+scripts/logs/
+scripts/predict_s2_tile.sh

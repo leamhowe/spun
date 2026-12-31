@@ -7,8 +7,9 @@ the SPUN GitHub helpers) of all Sentinel-2 L1C scenes within +/- --composite_day
   --composite_days 0   same-day composite (all scenes/orbits acquired on that date)
   --composite_days N   clearest pixel within +/- N days, which fills partial (swath-edge) tiles;
                        a 'day_offset' band records which date each pixel comes from.
-For each chunk, S2 (13 bands), cs_cdf, the acquisition day offset and (optionally) an ESA WorldCover
-land-cover masks (water, built-up) are downloaded in ONE computePixels request; chunks are downloaded by parallel threads
+For each chunk, S2 (13 bands), cs_cdf, the acquisition day offset and (optionally) a land-cover
+mask (water, built-up; from the annual Esri 10 m Sentinel-2 land use/land cover time series, for the
+year of --date or --landcover_year) are downloaded in ONE computePixels request; chunks are downloaded by parallel threads
 while the model predicts (overlapping 128 x 128 patches with Hann-window feathering).
 
 Earth Engine cannot return a whole tile in one interactive request (~3 GB for 13 bands; the
@@ -21,8 +22,8 @@ Outputs (uint8, LZW-compressed, tiled with overviews, in the tile's UTM CRS):
                                 displays directly when dragged into QGIS/ArcGIS
       0-100  snow cover fraction (%)            (0 = observed, no snow)
       205    cloud (CloudScore+ cs_cdf < --cs_threshold; 205 follows the Theia/LIS convention)
-      210    permanent water (ESA WorldCover, if --water_mask)
-      215    built-up (ESA WorldCover, if --urban_mask)
+      210    water (annual Esri 10 m LULC, if --water_mask)
+      215    built area (annual Esri 10 m LULC, if --urban_mask)
       255    no data (transparent)
 
   SPUN_<tile>_<date>_QA.tif   - supporting layers
@@ -68,9 +69,11 @@ import pandas as pd
 
 S2_COLLECTION = 'COPERNICUS/S2_HARMONIZED'
 CS_COLLECTION = 'GOOGLE/CLOUD_SCORE_PLUS/V1/S2_HARMONIZED'
-WORLDCOVER = 'ESA/WorldCover/v200'
-WATER_CLASS = 80                     # ESA WorldCover: permanent water bodies
-URBAN_CLASS = 50                     # ESA WorldCover: built-up
+# Annual Esri 10 m Sentinel-2 land use/land cover (Karra et al., 2021), GEE community catalogue:
+# https://gee-community-catalog.org/projects/S2TSLULC/  (one map per year, tiled by UTM zone)
+LULC = 'projects/sat-io/open-datasets/landcover/ESRI_Global-LULC_10m_TS'
+WATER_CLASS = 1                      # Esri LULC raw class: water
+URBAN_CLASS = 7                      # Esri LULC raw class: built area
 BANDS = ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B8A', 'B9', 'B10', 'B11', 'B12']
 CLOUD_VALUE, WATER_VALUE, URBAN_VALUE, NODATA = 205, 210, 215, 255
 PX = 10                              # output pixel size (m)
@@ -198,14 +201,36 @@ def find_grid(tile, date, product_id, composite_days):
     return grid, tile.upper().lstrip('T'), date, scenes
 
 
-def build_source(grid, date, composite_days, water_mask, urban_mask, context_m):
-    """One uint16 image per request: 13 S2 bands, cs_cdf (x 1e4), day offset (+1000)
-    [, land-cover mask: 0 = none, 1 = water, 2 = built-up]."""
+def tile_region(grid, context_m=0):
     import ee
     a, _, x0, _, e, y0 = grid['transform'][:6]
     x1, y1 = x0 + grid['width'] * a, y0 + grid['height'] * e
-    region = ee.Geometry.Rectangle([x0 - context_m, y1 - context_m, x1 + context_m, y0 + context_m],
-                                   proj=grid['crs'], geodesic=False)
+    return ee.Geometry.Rectangle([x0 - context_m, y1 - context_m, x1 + context_m, y0 + context_m],
+                                 proj=grid['crs'], geodesic=False)
+
+
+def choose_landcover_year(grid, date, requested=None):
+    """Year of the annual LULC map to use: --landcover_year if given, else the year of the target date;
+    if that year is not available over the tile, the nearest available year is used."""
+    import ee
+    years = (ee.ImageCollection(LULC).filterBounds(tile_region(grid))
+             .aggregate_array('system:time_start')
+             .map(lambda t: ee.Date(t).get('year')).distinct().sort().getInfo())
+    if not years:
+        raise SystemExit(f"No land-cover maps in {LULC} over this tile")
+    want = int(requested or date[:4])
+    year = min(years, key=lambda y: (abs(y - want), -y))        # nearest; ties -> the later year
+    if year != want:
+        print(f"  NOTE: land-cover map for {want} not available; using {year} "
+              f"(available: {years[0]}-{years[-1]})")
+    return year
+
+
+def build_source(grid, date, composite_days, water_mask, urban_mask, context_m, lc_year=None):
+    """One uint16 image per request: 13 S2 bands, cs_cdf (x 1e4), day offset (+1000)
+    [, land-cover mask: 0 = none, 1 = water, 2 = built area, from the lc_year LULC map]."""
+    import ee
+    region = tile_region(grid, context_m)
     d = ee.Date(date)
     start, end = d.advance(-composite_days, 'day'), d.advance(composite_days + 1, 'day')
     cs = ee.ImageCollection(CS_COLLECTION).filterBounds(region).filterDate(start, end)
@@ -223,7 +248,8 @@ def build_source(grid, date, composite_days, water_mask, urban_mask, context_m):
              .addBands(best.select('cs_cdf').multiply(CS_SCALE).round().toUint16())
              .addBands(best.select('day_offset').add(DT_OFFSET).toUint16()))
     if water_mask or urban_mask:
-        wc = ee.ImageCollection(WORLDCOVER).first().select('Map')
+        wc = (ee.ImageCollection(LULC).filterBounds(region)
+              .filterDate(f'{lc_year}-01-01', f'{lc_year + 1}-01-01').mosaic().select(0))
         lc = ee.Image.constant(0).toUint16()
         if water_mask:
             lc = lc.where(wc.eq(WATER_CLASS), 1)
@@ -317,7 +343,7 @@ def process_chunk(data, win, predict_fn, device, cs_threshold):
 # ----------------------------------------------------------------------------------------------
 def scf_colormap():
     """Colour table for the SCF product: brown (no snow) -> light blue -> white (100 % snow);
-    cloud grey, water dark blue, built-up red, no data transparent."""
+    cloud grey, water dark blue, built area red, no data transparent."""
     stops = [(0, (115, 90, 60)), (50, (150, 200, 230)), (100, (255, 255, 255))]
     cmap = {}
     for v in range(101):
@@ -395,8 +421,10 @@ def get_args():
     g.add_argument('--cpu_threads', type=int, default=None, help='torch threads when running on CPU')
     g = p.add_argument_group('processing')
     g.add_argument('--cs_threshold', type=float, default=0.5, help='cs_cdf below this is cloud')
-    g.add_argument('--water_mask', action='store_true', help='Flag ESA WorldCover permanent water as 210')
-    g.add_argument('--urban_mask', action='store_true', help='Flag ESA WorldCover built-up areas as 215')
+    g.add_argument('--water_mask', action='store_true', help='Flag water (annual Esri 10 m LULC) as 210')
+    g.add_argument('--urban_mask', action='store_true', help='Flag built area (annual Esri 10 m LULC) as 215')
+    g.add_argument('--landcover_year', type=int, default=None,
+                   help='Year of the land-cover map (default: year of --date; nearest available if missing)')
     g.add_argument('--save_rgb', action='store_true', help='Also save a true-colour (B4, B3, B2) image')
     g.add_argument('--rgb_only', action='store_true',
                    help='Only save the true-colour image of the same composite (no model, no prediction)')
@@ -494,13 +522,18 @@ def main():
         init_ee(args.credentials_path, args.ee_project, not args.no_high_volume)
     with timed('0b. Scene search + metadata'):
         grid, tile, date, scenes = find_grid(args.tile, args.date, args.product_id, args.composite_days)
-        stack, n_bands = build_source(grid, date, args.composite_days, args.water_mask, args.urban_mask, args.context_m)
+        lc_year = (choose_landcover_year(grid, date, args.landcover_year)
+                   if args.water_mask or args.urban_mask else None)
+        stack, n_bands = build_source(grid, date, args.composite_days, args.water_mask, args.urban_mask,
+                                      args.context_m, lc_year)
     print(f"Tile {tile}, target date {date}, composite window +/- {args.composite_days} day(s):")
     for pid, nod in scenes:
         print(f"  {pid}  (no data: {f'{nod:.1f}%' if nod >= 0 else 'not recorded'})")
     if args.composite_days == 0 and all(nod > 0 for _, nod in scenes):
         print("  NOTE: partial tile on this date; consider --composite_days or --list_scenes")
     print(f"Grid: {grid['crs']}, {grid['width']} x {grid['height']} px")
+    if lc_year:
+        print(f"Land-cover mask: Esri 10 m LULC {lc_year}")
 
     buf_px = args.context_m // PX
     core_px = args.chunk_m // PX if args.chunk_m else auto_chunk_px(grid['width'], buf_px, n_bands)
@@ -567,12 +600,13 @@ def main():
     common_tags = dict(tile=tile, target_date=date, composite_days=args.composite_days,
                        scenes=';'.join(pid for pid, _ in scenes), cs_threshold=args.cs_threshold,
                        water_mask=str(args.water_mask), urban_mask=str(args.urban_mask),
+                       landcover=f"{LULC} ({lc_year})" if lc_year else 'none',
                        model=os.path.basename(args.model_path))
     with timed('4. Writing GeoTIFFs'):
         scf_path = write_geotiff(
             os.path.join(args.output_dir, f"{stem}_SCF.tif"), grid, [out['scf']], ['snow_cover_fraction'],
             dict(common_tags, codes=f"0-100 snow cover fraction (%); {CLOUD_VALUE} cloud; {WATER_VALUE} water; "
-                                    f"{URBAN_VALUE} built-up; {NODATA} no data"),
+                                    f"{URBAN_VALUE} built area; {NODATA} no data"),
             colormap=scf_colormap())
         qa_path = write_geotiff(
             os.path.join(args.output_dir, f"{stem}_QA.tif"), grid,

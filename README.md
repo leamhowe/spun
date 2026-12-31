@@ -49,7 +49,7 @@ If you just want to load the pre-trained SPUN model and run predictions on Senti
 # Which dates have full, clear coverage of a tile?
 python scripts/predict_s2_tile.py --tile 30VVJ --list_scenes 2026-05-20 2026-05-30
 
-# Snow map for one date, with water and built-up areas masked
+# Snow map for one date, with water and built areas masked
 python scripts/predict_s2_tile.py --tile 30VVJ --date 2026-05-26 \
     --model_path <path/to/spun_model.pt> --output_dir out --water_mask --urban_mask
 
@@ -57,7 +57,7 @@ python scripts/predict_s2_tile.py --tile 30VVJ --date 2026-05-26 \
 python scripts/predict_s2_tile.py --tile 30VVJ --date 2026-05-26 --rgb_only --output_dir out
 ```
 
-Useful options: `--composite_days N` fills partial (swath-edge) tiles with the clearest pixel within ±N days; `--save_rgb` also saves a true-colour image; `--device cpu --cpu_threads 16` runs on CPU; `--max_chunks 4` processes a small corner for testing. Run `python scripts/predict_s2_tile.py --help` for all options.
+Useful options: `--landcover_year YYYY` chooses the year of the land-cover map used for the masks (default: the year of `--date`, or the nearest available year); `--composite_days N` fills partial (swath-edge) tiles with the clearest pixel within ±N days; `--save_rgb` also saves a true-colour image; `--device cpu --cpu_threads 16` runs on CPU; `--max_chunks 4` processes a small corner for testing. Run `python scripts/predict_s2_tile.py --help` for all options.
 
 A full tile takes ~3 min on a single GPU (NVIDIA A100) and ~5 min on 16 CPU cores, including data download.
 
@@ -69,13 +69,18 @@ A full tile takes ~3 min on a single GPU (NVIDIA A100) and ~5 min on 16 CPU core
 |---|---|
 | 0–100 | Snow cover fraction (%); 0 = observed, no snow |
 | 205 | Cloud (CloudScore+ `cs_cdf` < 0.5, adjustable with `--cs_threshold`) |
-| 210 | Permanent water (ESA WorldCover; with `--water_mask`) |
-| 215 | Built-up (ESA WorldCover; with `--urban_mask`) |
+| 210 | Water (annual Esri 10 m land use/land cover; with `--water_mask`) |
+| 215 | Built area (annual Esri 10 m land use/land cover; with `--urban_mask`) |
 | 255 | No data |
 
 **`SPUN_<tile>_<date>_QA.tif`**: supporting layers: `scf_raw` (SCF before any masking, e.g. to apply your own cloud threshold), `cs_cdf_x100` (CloudScore+ score × 100) and `day_offset_plus100` (acquisition date relative to `--date`, plus 100; useful with `--composite_days`). 255 = no data.
 
 **`SPUN_<tile>_<date>_RGB.tif`** (with `--save_rgb` or `--rgb_only`): true-colour image (B4, B3, B2) of the input composite, with a fixed square-root stretch of TOA reflectance. 0 = no data.
+
+An example of the RGB and SCF tif looks like this:
+
+![example tif in QGIS](assets/example_tif.png)
+
 
 ## 🏋️ Training the Model
 
@@ -108,7 +113,7 @@ Assesses performance on full Sentinel-2 scenes from the Wang et al. (2022) datas
 | Folder | Analysis |
 |---|---|
 | `results/evaluation/scotland/cs_threshold_sensitivity/` | Pixel categories (clear, partially affected, CS+ cloud) and sensitivity of results to the CloudScore+ threshold |
-| `results/evaluation/scotland/scf_stratified/` | Performance stratified by reference SCF, at 10 m and 20 m |
+| `results/evaluation/scotland/scf_stratified/` | Performance stratified by reference SCF at 10 m and 20 m, including a comparison of continuous and binarised (thresholded at 10 m, then aggregated) SPUN predictions at 20 m |
 | `results/evaluation/scotland/split_overlap/` | Evaluation excluding test chips that share a Sentinel-2 acquisition with training chips |
 | `results/evaluation/global_wang2022/cloudscore/` | CloudScore+ cloud-detection performance on the global dataset, and propagation of its errors into the final snow product |
 
@@ -166,7 +171,7 @@ We are actively working to expand SPUN's capabilities and make it easier to use:
 - [x] Create a quick inference tutorial notebook.
 - [x] Create dashboard to visualise data for Cairngorms National Park.
 - [x] Add script to generate a snow map directly from a Sentinel-2 tile identifier (`scripts/predict_s2_tile.py`).
-- [x] Add optional water and built-up masks from ESA WorldCover.
+- [x] Add optional water and built-area masks from the annual Esri 10 m land use/land cover maps.
 - [ ] Create additional tutorial notebooks, e.g. create a snow persistence map, or apply SPUN to a full Sentinel-2 tile.
 - [ ] Add a normalised DEM or modelled hillshade as an input (could help with topographic shadows).
 - [ ] Add classes for common confusers (e.g. water, built-up) to the model output.
@@ -176,5 +181,5 @@ We are actively working to expand SPUN's capabilities and make it easier to use:
 ## Known issues to overcome in future development
 
 - SPUN is a *Snow Patch* U-Net. It was developed for mapping patchy late-season snow and snow patches (decametre- to hectometre-scale features), and this is the [data](https://doi.org/10.5281/zenodo.20055817) it was trained on. Therefore, although it shows strong generalisation to complete snow cover, there are some issues with tough-to-identify examples that are far outside the training distribution. This includes when **low sun angles** lead to **harsh topographic and cloud shadows over complete snow cover**, leading to very contrasting viewing conditions which SPUN struggles with --- **these issues are widely seen across optical snow mapping products.**
-- Occasional misclassification of bright buildings and the margins of water bodies as snow. This can be mitigated with the `--water_mask` and `--urban_mask` options (from [ESA WorldCover](https://developers.google.com/earth-engine/datasets/catalog/ESA_WorldCover_v200#bands)), but future versions could include these as classes.
+- Occasional misclassification of bright buildings and the margins of water bodies as snow. This can be mitigated with the `--water_mask` and `--urban_mask` options, which use the annual [Esri 10 m Sentinel-2 land use/land cover maps](https://gee-community-catalog.org/projects/S2TSLULC/) (Karra et al., 2021) for the year of the image, but future versions could include these as classes.
 - Snow and ice, and snow on ice. Not so much of an issue in Scotland (except when frozen lakes have snow on them), but separating snow on glaciers would be really useful (e.g. as a proxy for the equilibrium line altitude).
